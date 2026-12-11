@@ -1,0 +1,1644 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GoRide — 固定一口价网约车 | Fixed-Fare Ride Hailing</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .grab-green { background-color: #00B14F; }
+    .grab-green-text { color: #00B14F; }
+    .grab-green-border { border-color: #00B14F; }
+    .leaflet-container {
+      font-family: 'Inter', 'Noto Sans SC', sans-serif;
+      z-index: 1;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.8); opacity: 0.8; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+    .pulse-ring {
+      animation: pulse-ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+    /* Custom scrollbar for sleek panel */
+    .thin-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-100 flex flex-col">
+
+  <!-- Top App Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl grab-green flex items-center justify-center text-white font-extrabold text-lg shadow-sm">
+          G
+        </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-bold text-slate-900 tracking-tight text-base">GoRide</span>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200" data-i18n="fixedBadge">一口价 · 无竞标</span>
+          </div>
+          <p class="text-[11px] text-slate-500 leading-none mt-0.5" data-i18n="citySub">吉隆坡 Kuala Lumpur · 实时地图</p>
+        </div>
+      </div>
+
+      <div class="flex items-center bg-slate-100 p-1 rounded-full border border-slate-200 text-xs font-semibold">
+        <button data-role="passenger" class="role-btn px-3 py-1 rounded-full bg-white text-emerald-700 shadow-xs transition">乘客端</button>
+        <button data-role="driver" class="role-btn px-3 py-1 rounded-full text-slate-600 hover:text-slate-900 transition">司机端</button>
+        <button data-role="pricing" class="role-btn px-3 py-1 rounded-full text-slate-600 hover:text-slate-900 transition">计价后台</button>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="btn-wallet-quick" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 transition text-xs font-semibold text-slate-800">
+          <i data-lucide="wallet" class="w-3.5 h-3.5 text-emerald-600"></i>
+          <span id="header-wallet-bal">RM 88.50</span>
+        </button>
+        <button id="btn-lang-toggle" class="px-2.5 py-1.5 rounded-full border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
+          EN / 中文
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Responsive Workspace -->
+  <main class="flex-1 max-w-6xl w-full mx-auto p-0 md:p-4 pb-20 md:pb-6 flex flex-col md:flex-row gap-4">
+
+    <!-- Left / Top: Interactive Map Panel -->
+    <section class="relative w-full md:w-7/12 lg:w-3/5 bg-white md:rounded-2xl shadow-sm border-b md:border border-slate-200 overflow-hidden flex flex-col">
+      <!-- Map Container with Explicit Height -->
+      <div id="map" class="w-full h-[320px] sm:h-[380px] md:flex-1 md:min-h-[600px] bg-slate-200"></div>
+
+      <!-- Map Overlay Pill: Click hint or active route stats -->
+      <div id="map-overlay-bar" class="absolute top-3 left-3 right-3 z-[400] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="pointer-events-auto bg-white/95 backdrop-blur px-3 py-1.5 rounded-full shadow-md border border-slate-200/80 flex items-center gap-2 text-xs font-medium text-slate-700">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="map-status-text" data-i18n="mapHint">点击地图可自由设置上车/下车点</span>
+        </div>
+        <div id="map-pin-mode" class="pointer-events-auto flex bg-white/95 backdrop-blur rounded-full shadow-md border border-slate-200/80 p-0.5 text-xs">
+          <button id="mode-pin-pickup" class="px-2.5 py-1 rounded-full font-semibold bg-emerald-600 text-white transition" data-i18n="setPickupPin">设上车点</button>
+          <button id="mode-pin-dropoff" class="px-2.5 py-1 rounded-full font-semibold text-slate-600 hover:text-slate-900 transition" data-i18n="setDropoffPin">设目的地</button>
+        </div>
+      </div>
+
+      <!-- Recenter Button -->
+      <button id="btn-recenter" class="absolute bottom-3 right-3 z-[400] w-10 h-10 bg-white rounded-full shadow-md border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-50 transition" title="居中路线">
+        <i data-lucide="crosshair" class="w-5 h-5"></i>
+      </button>
+    </section>
+
+    <!-- Right / Bottom: App Control Sheet -->
+    <section class="w-full md:w-5/12 lg:w-2/5 flex flex-col">
+      <div class="bg-white md:rounded-2xl shadow-sm md:border border-slate-200 flex-1 flex flex-col overflow-hidden">
+
+        <!-- TAB 1: HOME / BOOKING -->
+        <div id="tab-home" class="flex-1 flex flex-col p-4 thin-scroll overflow-y-auto md:max-h-[580px]">
+
+          <!-- STAGE: IDLE / SEARCH -->
+          <div id="stage-idle" class="space-y-4">
+            <!-- Promo Banner -->
+            <div class="rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 p-3.5 text-white shadow-sm flex items-center justify-between">
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-wider text-emerald-100" data-i18n="noBidTitle">透明一口价 · 拒绝议价等待</p>
+                <p class="text-sm font-bold mt-0.5" data-i18n="noBidDesc">输入优惠码 KL50 立减 RM 3.00</p>
+              </div>
+              <button id="btn-apply-kl50-banner" class="px-3 py-1.5 rounded-lg bg-white text-emerald-700 text-xs font-bold hover:bg-emerald-50 transition shrink-0" data-i18n="useNow">立即使用</button>
+            </div>
+
+            <!-- Grab-style Quick Services -->
+            <div class="grid grid-cols-4 gap-2 text-center">
+              <button data-quick-tier="justride" class="quick-service-btn p-2.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-100 flex flex-col items-center gap-1.5 transition">
+                <div class="w-9 h-9 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+                  <i data-lucide="car" class="w-5 h-5"></i>
+                </div>
+                <span class="text-xs font-semibold text-slate-800" data-i18n="svcCar">快车</span>
+              </button>
+              <button data-quick-tier="plus" class="quick-service-btn p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/70 flex flex-col items-center gap-1.5 transition">
+                <div class="w-9 h-9 rounded-full bg-teal-600 text-white flex items-center justify-center">
+                  <i data-lucide="sparkles" class="w-5 h-5"></i>
+                </div>
+                <span class="text-xs font-semibold text-slate-800" data-i18n="svcPlus">专车</span>
+              </button>
+              <button data-quick-tier="six" class="quick-service-btn p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/70 flex flex-col items-center gap-1.5 transition">
+                <div class="w-9 h-9 rounded-full bg-indigo-600 text-white flex items-center justify-center">
+                  <i data-lucide="users" class="w-5 h-5"></i>
+                </div>
+                <span class="text-xs font-semibold text-slate-800" data-i18n="svcSix">6座车</span>
+              </button>
+              <button data-quick-tier="exec" class="quick-service-btn p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/70 flex flex-col items-center gap-1.5 transition">
+                <div class="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center">
+                  <i data-lucide="crown" class="w-5 h-5"></i>
+                </div>
+                <span class="text-xs font-semibold text-slate-800" data-i18n="svcExec">尊享</span>
+              </button>
+            </div>
+
+            <!-- Pickup & Dropoff Card -->
+            <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-2.5 relative">
+              <div class="flex items-center gap-2.5">
+                <span class="w-3 h-3 rounded-full bg-emerald-500 ring-4 ring-emerald-100 shrink-0"></span>
+                <div class="flex-1">
+                  <label class="block text-[10px] font-semibold text-slate-400 uppercase" data-i18n="pickupLabel">上车地点 Pickup</label>
+                  <select id="select-pickup" class="w-full bg-transparent text-sm font-semibold text-slate-800 focus:outline-none cursor-pointer"></select>
+                </div>
+              </div>
+
+              <div class="border-t border-slate-200/80 ml-5 relative">
+                <button id="btn-swap-loc" class="absolute right-0 -top-4 w-8 h-8 rounded-full bg-white border border-slate-200 shadow-sm flex items-center justify-center text-slate-600 hover:text-emerald-600 transition" title="交换起终点">
+                  <i data-lucide="arrow-up-down" class="w-4 h-4"></i>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2.5">
+                <span class="w-3 h-3 rounded-full bg-rose-500 ring-4 ring-rose-100 shrink-0"></span>
+                <div class="flex-1">
+                  <label class="block text-[10px] font-semibold text-slate-400 uppercase" data-i18n="dropoffLabel">目的地 Drop-off</label>
+                  <select id="select-dropoff" class="w-full bg-transparent text-sm font-semibold text-slate-800 focus:outline-none cursor-pointer"></select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Saved Quick Destinations -->
+            <div>
+              <p class="text-xs font-semibold text-slate-500 mb-2" data-i18n="popularDest">热门地点快速选择</p>
+              <div id="quick-dest-chips" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
+            <!-- CTA Button -->
+            <button id="btn-check-fares" class="w-full py-3.5 rounded-xl grab-green hover:bg-emerald-600 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2">
+              <span data-i18n="checkFareBtn">查看固定一口价车型</span>
+              <i data-lucide="arrow-right" class="w-4 h-4"></i>
+            </button>
+          </div>
+
+          <!-- STAGE: SELECT VEHICLE (FIXED FARES) -->
+          <div id="stage-select" class="hidden space-y-3.5">
+            <div class="flex items-center justify-between">
+              <button id="btn-back-idle" class="flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900">
+                <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                <span data-i18n="backEdit">修改起终点</span>
+              </button>
+              <div class="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">
+                <span id="route-summary-dist">-- km</span> · <span id="route-summary-eta">-- min</span>
+              </div>
+            </div>
+
+            <!-- Route Mini Summary -->
+            <div class="text-xs bg-slate-50 rounded-xl p-2.5 border border-slate-200 flex items-center justify-between gap-2">
+              <div class="truncate">
+                <span class="font-semibold text-emerald-700" id="lbl-route-from">KLCC</span>
+                <span class="mx-1 text-slate-400">→</span>
+                <span class="font-semibold text-rose-600" id="lbl-route-to">KL Sentral</span>
+              </div>
+              <span class="shrink-0 text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded" data-i18n="lockedPrice">一口价已锁定</span>
+            </div>
+
+            <!-- Vehicle Tiers List -->
+            <div id="vehicle-list" class="space-y-2"></div>
+
+            <!-- Fare Breakdown Accordion / Box -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs space-y-1">
+              <div class="flex justify-between text-slate-600">
+                <span data-i18n="baseFareLbl">起步价 + 里程一口价</span>
+                <span id="bd-subtotal" class="font-medium text-slate-800">RM 0.00</span>
+              </div>
+              <div id="bd-discount-row" class="hidden flex justify-between text-emerald-600 font-medium">
+                <span id="bd-promo-name">优惠券折扣</span>
+                <span id="bd-discount">-RM 0.00</span>
+              </div>
+              <div class="border-t border-slate-200 pt-1 mt-1 flex justify-between font-bold text-slate-900 text-sm">
+                <span data-i18n="totalFixedLbl">实付一口价 (无任何加价)</span>
+                <span id="bd-total" class="text-emerald-600">RM 0.00</span>
+              </div>
+            </div>
+
+            <!-- Payment & Promo Row -->
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btn-open-payment" class="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800">
+                <span class="flex items-center gap-1.5 truncate">
+                  <i data-lucide="credit-card" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                  <span id="selected-pay-label" class="truncate">GoPay 钱包</span>
+                </span>
+                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+              </button>
+              <button id="btn-open-promo" class="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800">
+                <span class="flex items-center gap-1.5 truncate">
+                  <i data-lucide="ticket" class="w-4 h-4 text-amber-500 shrink-0"></i>
+                  <span id="selected-promo-label" class="truncate" data-i18n="promoDefault">选择优惠券</span>
+                </span>
+                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+              </button>
+            </div>
+
+            <!-- Book Now Button -->
+            <button id="btn-book-ride" class="w-full py-3.5 rounded-xl grab-green hover:bg-emerald-600 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition">
+              立即叫车 · <span id="book-btn-price">RM 0.00</span>
+            </button>
+          </div>
+
+          <!-- STAGE: MATCHING DRIVER -->
+          <div id="stage-matching" class="hidden flex-1 flex flex-col items-center justify-center text-center py-6 space-y-5">
+            <div class="relative w-24 h-24 flex items-center justify-center">
+              <div class="absolute inset-0 rounded-full bg-emerald-400/40 pulse-ring"></div>
+              <div class="w-16 h-16 rounded-full grab-green text-white flex items-center justify-center shadow-lg relative z-10">
+                <i data-lucide="navigation" class="w-8 h-8"></i>
+              </div>
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-slate-900" data-i18n="matchingTitle">正在为您指派附近司机...</h3>
+              <p class="text-xs text-slate-500 mt-1" data-i18n="matchingSub">已锁定一口价，系统自动派单无需司机竞标</p>
+            </div>
+            <div class="px-4 py-2 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+              <span id="matching-tier-name">JustRide</span> · <span id="matching-price">RM 0.00</span>
+            </div>
+            <button id="btn-cancel-match" class="px-6 py-2.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition" data-i18n="cancelRide">
+              取消叫车
+            </button>
+          </div>
+
+          <!-- STAGE: DRIVER EN ROUTE / IN RIDE -->
+          <div id="stage-riding" class="hidden space-y-4">
+            <!-- Live Status Banner -->
+            <div class="rounded-xl bg-slate-900 text-white p-3.5 flex items-center justify-between">
+              <div>
+                <span id="ride-status-badge" class="inline-block px-2 py-0.5 rounded bg-emerald-500 text-[10px] font-bold uppercase tracking-wider">接驾中</span>
+                <h3 id="ride-status-headline" class="text-sm font-bold mt-1">司机正赶往您的上车点</h3>
+                <p id="ride-status-eta" class="text-xs text-slate-300 mt-0.5">预计 3 分钟到达</p>
+              </div>
+              <button id="btn-sim-next" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition shrink-0" data-i18n="simNext">
+                快进下一步
+              </button>
+            </div>
+
+            <!-- Driver Card -->
+            <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-full bg-emerald-600 text-white font-bold text-lg flex items-center justify-center shrink-0">
+                  AF
+                </div>
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-bold text-sm text-slate-900">Ahmad Faizal</span>
+                    <span class="text-xs font-semibold text-amber-500 flex items-center gap-0.5">★ 4.9</span>
+                  </div>
+                  <p class="text-xs text-slate-600 mt-0.5">Silver Perodua Myvi · <span class="font-bold text-slate-800 bg-slate-200 px-1.5 py-0.5 rounded">WXY 4821</span></p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Action Row: Chat, Call, SOS -->
+            <div class="grid grid-cols-3 gap-2">
+              <button id="btn-open-chat" class="py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 flex items-center justify-center gap-1.5">
+                <i data-lucide="message-square" class="w-4 h-4 text-emerald-600"></i>
+                <span data-i18n="chatDriver">联系司机</span>
+              </button>
+              <button id="btn-call-driver" class="py-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 flex items-center justify-center gap-1.5">
+                <i data-lucide="phone" class="w-4 h-4 text-emerald-600"></i>
+                <span data-i18n="callDriver">拨打电话</span>
+              </button>
+              <button id="btn-sos" class="py-2.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-xs font-bold text-rose-600 flex items-center justify-center gap-1.5">
+                <i data-lucide="shield-alert" class="w-4 h-4"></i>
+                <span>SOS</span>
+              </button>
+            </div>
+
+            <!-- Trip Summary -->
+            <div class="bg-white rounded-xl p-3 border border-slate-200 text-xs space-y-2">
+              <div class="flex justify-between">
+                <span class="text-slate-500" data-i18n="tripRouteLbl">行程路线</span>
+                <span class="font-semibold text-slate-800 text-right" id="riding-route-text">--</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-500" data-i18n="fixedFareLbl">锁定一口价</span>
+                <span class="font-bold text-emerald-600" id="riding-fare-text">RM 0.00</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-500" data-i18n="payMethodLbl">支付方式</span>
+                <span class="font-medium text-slate-800" id="riding-pay-text">GoPay 钱包</span>
+              </div>
+            </div>
+
+            <button id="btn-cancel-riding" class="w-full py-2.5 rounded-xl border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 text-xs font-semibold transition" data-i18n="cancelRide">
+              取消行程
+            </button>
+          </div>
+
+          <!-- STAGE: COMPLETED & RECEIPT -->
+          <div id="stage-completed" class="hidden space-y-4 text-center py-2">
+            <div class="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+              <i data-lucide="check-circle-2" class="w-8 h-8"></i>
+            </div>
+            <div>
+              <h3 class="text-lg font-bold text-slate-900" data-i18n="arrivedTitle">已安全到达目的地</h3>
+              <p class="text-xs text-slate-500 mt-0.5" data-i18n="arrivedSub">感谢乘坐 GoRide，一口价账单已结算</p>
+            </div>
+
+            <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200 text-left space-y-2 text-xs">
+              <div class="flex justify-between">
+                <span class="text-slate-500" data-i18n="receiptFare">行程一口价</span>
+                <span class="font-semibold text-slate-800" id="receipt-base">RM 0.00</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-500" data-i18n="receiptTip">司机小费</span>
+                <span class="font-semibold text-slate-800" id="receipt-tip">RM 0.00</span>
+              </div>
+              <div class="border-t border-slate-200 pt-2 flex justify-between text-sm font-bold text-slate-900">
+                <span data-i18n="receiptTotal">总计支付</span>
+                <span class="text-emerald-600" id="receipt-total">RM 0.00</span>
+              </div>
+            </div>
+
+            <!-- Star Rating -->
+            <div>
+              <p class="text-xs font-semibold text-slate-600 mb-2" data-i18n="rateDriver">为司机 Ahmad Faizal 评分</p>
+              <div id="star-rating-row" class="flex items-center justify-center gap-2">
+                <button data-star="1" class="star-btn text-2xl text-amber-400">★</button>
+                <button data-star="2" class="star-btn text-2xl text-amber-400">★</button>
+                <button data-star="3" class="star-btn text-2xl text-amber-400">★</button>
+                <button data-star="4" class="star-btn text-2xl text-amber-400">★</button>
+                <button data-star="5" class="star-btn text-2xl text-amber-400">★</button>
+              </div>
+            </div>
+
+            <!-- Tip Selection -->
+            <div class="grid grid-cols-4 gap-2">
+              <button data-tip="0" class="tip-btn py-2 rounded-xl border border-emerald-500 bg-emerald-50 text-emerald-700 text-xs font-bold">RM 0</button>
+              <button data-tip="2" class="tip-btn py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold">RM 2</button>
+              <button data-tip="5" class="tip-btn py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold">RM 5</button>
+              <button data-tip="10" class="tip-btn py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold">RM 10</button>
+            </div>
+
+            <button id="btn-finish-ride" class="w-full py-3.5 rounded-xl grab-green hover:bg-emerald-600 text-white font-bold text-sm shadow-md transition" data-i18n="finishBtn">
+              提交评价并返回首页
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 2: ACTIVITY / HISTORY -->
+        <div id="tab-activity" class="hidden flex-1 flex flex-col p-4 thin-scroll overflow-y-auto md:max-h-[580px] space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold text-slate-900" data-i18n="activityTitle">行程记录 Activity</h2>
+            <span class="text-xs text-slate-500" id="activity-count">0 笔订单</span>
+          </div>
+          <div id="activity-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- TAB 3: WALLET -->
+        <div id="tab-wallet" class="hidden flex-1 flex flex-col p-4 thin-scroll overflow-y-auto md:max-h-[580px] space-y-4">
+          <div class="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 p-5 text-white shadow-md">
+            <p class="text-xs text-slate-300 font-medium" data-i18n="walletBalanceLbl">GoPay 钱包余额</p>
+            <h2 id="wallet-page-balance" class="text-3xl font-extrabold mt-1">RM 88.50</h2>
+            <div class="flex gap-2 mt-4">
+              <button data-topup="20" class="topup-btn flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition">+ RM 20</button>
+              <button data-topup="50" class="topup-btn flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition">+ RM 50</button>
+              <button data-topup="100" class="topup-btn flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition">+ RM 100</button>
+            </div>
+          </div>
+          <div>
+            <h3 class="text-xs font-bold text-slate-500 uppercase mb-2" data-i18n="txHistory">最近交易明细</h3>
+            <div id="wallet-tx-list" class="space-y-2"></div>
+          </div>
+        </div>
+
+        <!-- TAB 4: ACCOUNT -->
+        <div id="tab-account" class="hidden flex-1 flex flex-col p-4 thin-scroll overflow-y-auto md:max-h-[580px] space-y-4">
+          <div class="flex items-center gap-3.5 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="w-12 h-12 rounded-full grab-green text-white font-bold text-lg flex items-center justify-center">KL</div>
+            <div>
+              <h3 class="font-bold text-slate-900 text-sm">GoRide 尊享会员</h3>
+              <p class="text-xs text-slate-500">Kuala Lumpur · ★ 5.0 乘客评分</p>
+            </div>
+          </div>
+          <div class="space-y-2 text-xs">
+            <div class="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+              <span class="font-semibold text-slate-800" data-i18n="pricingPolicyTitle">计价模式</span>
+              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold" data-i18n="pricingPolicyVal">100% 透明一口价（无竞标）</span>
+            </div>
+            <div class="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+              <span class="font-semibold text-slate-800" data-i18n="savedPlacesTitle">常用地址</span>
+              <span class="text-slate-500">KL Sentral / The Exchange TRX</span>
+            </div>
+            <div class="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+              <span class="font-semibold text-slate-800" data-i18n="emergencyContact">紧急联系人</span>
+              <span class="text-slate-500">+60 12-345 6789</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ROLE 2: DRIVER MODE -->
+        <div id="role-driver-panel" class="hidden flex-1 flex flex-col p-4 thin-scroll overflow-y-auto md:max-h-[600px] space-y-4">
+          <div class="rounded-2xl bg-slate-900 text-white p-4 flex items-center justify-between">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-sm">Ahmad Faizal · 司机工作台</span>
+                <span id="driver-status-pill" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-slate-950">在线听单中</span>
+              </div>
+              <p class="text-xs text-slate-300 mt-1">Perodua Myvi (WXY 4821) · 固定一口价自动派单</p>
+            </div>
+            <button id="btn-driver-online" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition">切换休息</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <p class="text-[11px] text-slate-500">今日净收入</p>
+              <p id="drv-earnings" class="text-sm font-extrabold text-emerald-600 mt-0.5">RM 64.20</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <p class="text-[11px] text-slate-500">完成订单</p>
+              <p id="drv-trips" class="text-sm font-extrabold text-slate-900 mt-0.5">4 单</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <p class="text-[11px] text-slate-500">平台抽成</p>
+              <p id="drv-comm-rate" class="text-sm font-extrabold text-slate-900 mt-0.5">10%</p>
+            </div>
+          </div>
+
+          <!-- Driver Dispatch / Active Order Area -->
+          <div id="driver-order-area" class="flex-1 flex flex-col justify-center"></div>
+        </div>
+
+        <!-- ROLE 3: PRICING LAB -->
+        <div id="role-pricing-panel" class="hidden flex-1 flex flex-col p-4 thin-scroll overflow-y-auto md:max-h-[600px] space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">计价规则实验室</h2>
+              <p class="text-xs text-slate-500">实时修改一口价参数，乘客端与司机端同步生效</p>
+            </div>
+            <button id="btn-reset-pricing" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700">恢复默认</button>
+          </div>
+
+          <!-- Commission Slider -->
+          <div class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+            <div class="flex justify-between text-xs font-bold text-slate-800">
+              <span>平台抽成比例 (Commission)</span>
+              <span id="lbl-comm-val" class="text-emerald-700">10%</span>
+            </div>
+            <input id="input-comm-rate" type="range" min="0" max="30" step="1" value="10" class="w-full accent-emerald-600 cursor-pointer" />
+          </div>
+
+          <!-- Per-Tier Base & Per-KM Inputs -->
+          <div id="pricing-tiers-editor" class="space-y-2.5"></div>
+
+          <!-- Live Route Simulation Preview -->
+          <div class="p-3.5 rounded-xl bg-slate-900 text-white text-xs space-y-1.5">
+            <div class="flex justify-between text-slate-300">
+              <span>当前地图路线试算 (<span id="pricing-preview-km">-- km</span>)</span>
+              <span id="pricing-preview-tier">JustRide 经济快车</span>
+            </div>
+            <div class="flex justify-between font-bold text-sm pt-1">
+              <span>乘客一口价</span>
+              <span id="pricing-preview-fare" class="text-emerald-400">RM 0.00</span>
+            </div>
+            <div class="flex justify-between text-slate-300">
+              <span>平台抽成 / 司机净收</span>
+              <span id="pricing-preview-split">RM 0.00 / RM 0.00</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Navigation Bar (Grab-style) -->
+        <nav id="passenger-nav-bar" class="border-t border-slate-200 bg-white grid grid-cols-4 text-center py-2 shrink-0">
+          <button data-nav="home" class="nav-btn flex flex-col items-center gap-0.5 text-emerald-600 font-bold">
+            <i data-lucide="home" class="w-5 h-5"></i>
+            <span class="text-[11px]" data-i18n="navHome">首页</span>
+          </button>
+          <button data-nav="activity" class="nav-btn flex flex-col items-center gap-0.5 text-slate-400 hover:text-slate-700 font-medium">
+            <i data-lucide="receipt" class="w-5 h-5"></i>
+            <span class="text-[11px]" data-i18n="navActivity">行程</span>
+          </button>
+          <button data-nav="wallet" class="nav-btn flex flex-col items-center gap-0.5 text-slate-400 hover:text-slate-700 font-medium">
+            <i data-lucide="wallet" class="w-5 h-5"></i>
+            <span class="text-[11px]" data-i18n="navWallet">钱包</span>
+          </button>
+          <button data-nav="account" class="nav-btn flex flex-col items-center gap-0.5 text-slate-400 hover:text-slate-700 font-medium">
+            <i data-lucide="user" class="w-5 h-5"></i>
+            <span class="text-[11px]" data-i18n="navAccount">账号</span>
+          </button>
+        </nav>
+
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Payment / Promo / Chat / SOS -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div id="modal-box" class="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="modal-title" class="font-bold text-base text-slate-900">Title</h3>
+        <button id="btn-close-modal" class="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="modal-body" class="space-y-2.5 text-sm"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg"></div>
+
+  <script>
+    // --- Grounded Kuala Lumpur Landmarks ---
+    const LANDMARKS = [
+      { id: 'klcc', name: 'Suria KLCC (双子塔)', en: 'Suria KLCC / Petronas Towers', shortZh: 'KLCC 双子塔', shortEn: 'Suria KLCC', lat: 3.1577, lng: 101.7116 },
+      { id: 'pavilion', name: 'Pavilion KL (柏威年广场)', en: 'Pavilion Kuala Lumpur', shortZh: 'Pavilion 柏威年', shortEn: 'Pavilion KL', lat: 3.149215, lng: 101.713529 },
+      { id: 'trx', name: 'The Exchange TRX', en: 'The Exchange TRX', shortZh: 'TRX 金融中心', shortEn: 'The Exchange TRX', lat: 3.14264, lng: 101.71795 },
+      { id: 'klsentral', name: 'KL Sentral (中央车站)', en: 'KL Sentral Station', shortZh: 'KL Sentral', shortEn: 'KL Sentral', lat: 3.1343, lng: 101.6864 },
+      { id: 'midvalley', name: 'Mid Valley Megamall (谷中城)', en: 'Mid Valley Megamall', shortZh: 'Mid Valley 谷中城', shortEn: 'Mid Valley', lat: 3.11825, lng: 101.67707 },
+      { id: 'sunway', name: 'Sunway Pyramid (双威金字塔)', en: 'Sunway Pyramid', shortZh: 'Sunway 双威', shortEn: 'Sunway Pyramid', lat: 3.07250, lng: 101.60722 }
+    ];
+
+    const VEHICLE_TIERS = [
+      { id: 'justride', nameZh: 'JustRide 经济快车', nameEn: 'JustRide', descZh: '4人座 · Perodua Myvi / Bezza', descEn: '4 seats · Perodua Myvi / Bezza', base: 4.00, perKm: 1.35, etaOffset: 2, badge: '最受欢迎' },
+      { id: 'plus', nameZh: 'JustRide Plus 舒适专车', nameEn: 'JustRide Plus', descZh: '4人座 · Honda City / Toyota Vios', descEn: '4 seats · Honda City / Vios', base: 6.00, perKm: 1.75, etaOffset: 3, badge: '空间更大' },
+      { id: 'six', nameZh: 'JustRide 6座商务', nameEn: 'JustRide 6-Seater', descZh: '6人座 · Perodua Alza / Innova', descEn: '6 seats · Perodua Alza / Innova', base: 8.00, perKm: 2.20, etaOffset: 4, badge: '多人出行' },
+      { id: 'exec', nameZh: 'JustRide Exec 豪华尊享', nameEn: 'JustRide Exec', descZh: '4人座 · Toyota Camry / Accord', descEn: '4 seats · Toyota Camry / Accord', base: 12.00, perKm: 2.80, etaOffset: 5, badge: '高端优选' }
+    ];
+
+    const PROMOS = [
+      { code: 'KL50', labelZh: 'KL50 · 立减 RM 3.00', labelEn: 'KL50 · RM 3.00 Off', type: 'flat', value: 3.00 },
+      { code: 'NORUSH', labelZh: 'NORUSH · 85折 (最高减 RM 5)', labelEn: 'NORUSH · 15% Off (max RM 5)', type: 'pct', value: 0.15, cap: 5.00 }
+    ];
+
+    const I18N = {
+      zh: {
+        fixedBadge: '一口价 · 无竞标',
+        citySub: '吉隆坡 Kuala Lumpur · 实时地图',
+        mapHint: '点击地图可自由设置上车/下车点',
+        setPickupPin: '设上车点',
+        setDropoffPin: '设目的地',
+        noBidTitle: '透明一口价 · 拒绝议价等待',
+        noBidDesc: '输入优惠码 KL50 立减 RM 3.00',
+        useNow: '立即使用',
+        svcCar: '快车', svcPlus: '专车', svcSix: '6座车', svcExec: '尊享',
+        pickupLabel: '上车地点 Pickup',
+        dropoffLabel: '目的地 Drop-off',
+        popularDest: '热门地点快速选择',
+        checkFareBtn: '查看固定一口价车型',
+        backEdit: '修改起终点',
+        lockedPrice: '一口价已锁定',
+        baseFareLbl: '起步价 + 里程一口价',
+        totalFixedLbl: '实付一口价 (无任何加价)',
+        promoDefault: '选择优惠券',
+        matchingTitle: '正在为您指派附近司机...',
+        matchingSub: '已锁定一口价，系统自动派单无需司机竞标',
+        cancelRide: '取消行程',
+        simNext: '快进下一步',
+        chatDriver: '联系司机',
+        callDriver: '拨打电话',
+        tripRouteLbl: '行程路线',
+        fixedFareLbl: '锁定一口价',
+        payMethodLbl: '支付方式',
+        arrivedTitle: '已安全到达目的地',
+        arrivedSub: '感谢乘坐 GoRide，一口价账单已结算',
+        receiptFare: '行程一口价',
+        receiptTip: '司机小费',
+        receiptTotal: '总计支付',
+        rateDriver: '为司机 Ahmad Faizal 评分',
+        finishBtn: '提交评价并返回首页',
+        activityTitle: '行程记录 Activity',
+        walletBalanceLbl: 'GoPay 钱包余额',
+        txHistory: '最近交易明细',
+        pricingPolicyTitle: '计价模式',
+        pricingPolicyVal: '100% 透明一口价（无竞标）',
+        savedPlacesTitle: '常用地址',
+        emergencyContact: '紧急联系人',
+        navHome: '首页', navActivity: '行程', navWallet: '钱包', navAccount: '账号'
+      },
+      en: {
+        fixedBadge: 'Fixed Fare · No Bidding',
+        citySub: 'Kuala Lumpur · Live Map',
+        mapHint: 'Tap map to set Pickup or Drop-off pin',
+        setPickupPin: 'Set Pickup',
+        setDropoffPin: 'Set Drop-off',
+        noBidTitle: 'Upfront Fixed Fare · Zero Haggling',
+        noBidDesc: 'Apply promo KL50 for RM 3.00 off',
+        useNow: 'Apply',
+        svcCar: 'JustRide', svcPlus: 'Plus', svcSix: '6-Seater', svcExec: 'Exec',
+        pickupLabel: 'Pickup Location',
+        dropoffLabel: 'Drop-off Destination',
+        popularDest: 'Quick Select Landmarks',
+        checkFareBtn: 'See Fixed Fares',
+        backEdit: 'Edit Route',
+        lockedPrice: 'Price Locked',
+        baseFareLbl: 'Base + Distance Fixed Fare',
+        totalFixedLbl: 'Total Fixed Fare (No Surge)',
+        promoDefault: 'Add Promo',
+        matchingTitle: 'Assigning nearest driver...',
+        matchingSub: 'Fixed fare locked — auto-dispatched with zero bidding',
+        cancelRide: 'Cancel Ride',
+        simNext: 'Next Step',
+        chatDriver: 'Chat',
+        callDriver: 'Call',
+        tripRouteLbl: 'Route',
+        fixedFareLbl: 'Locked Fare',
+        payMethodLbl: 'Payment',
+        arrivedTitle: 'You have arrived!',
+        arrivedSub: 'Thank you for riding with GoRide',
+        receiptFare: 'Fixed Ride Fare',
+        receiptTip: 'Driver Tip',
+        receiptTotal: 'Total Paid',
+        rateDriver: 'Rate Ahmad Faizal',
+        finishBtn: 'Submit & Back to Home',
+        activityTitle: 'Ride Activity',
+        walletBalanceLbl: 'GoPay Wallet Balance',
+        txHistory: 'Recent Transactions',
+        pricingPolicyTitle: 'Pricing Model',
+        pricingPolicyVal: '100% Fixed Upfront Fare (No Bidding)',
+        savedPlacesTitle: 'Saved Places',
+        emergencyContact: 'Emergency Contact',
+        navHome: 'Home', navActivity: 'Activity', navWallet: 'Wallet', navAccount: 'Account'
+      }
+    };
+
+    // --- App State ---
+    const DEFAULT_TIERS = JSON.parse(JSON.stringify(VEHICLE_TIERS));
+
+    const state = {
+      lang: 'zh',
+      appRole: 'passenger', // passenger | driver | pricing
+      commissionRate: 0.10,
+      driverOnline: true,
+      driverEarnings: 64.20,
+      driverTrips: 4,
+      activeTab: 'home',
+      rideStage: 'idle', // idle | select | matching | pickup | arrived | riding | completed
+      pinMode: 'pickup', // pickup | dropoff
+      pickup: { ...LANDMARKS[0] },
+      dropoff: { ...LANDMARKS[3] },
+      selectedTierId: 'justride',
+      paymentMethod: 'GoPay 钱包',
+      promoCode: null,
+      walletBalance: 88.50,
+      rating: 5,
+      tip: 0,
+      chatMessages: [
+        { sender: 'driver', text: '您好！我正在赶往接载点，车牌 WXY 4821。' }
+      ],
+      activities: [
+        { id: 'GR-9012', date: '2026-12-10 18:40', from: 'The Exchange TRX', to: 'KL Sentral', tier: 'JustRide 经济快车', fare: 10.60, pay: 'GoPay 钱包', rating: 5 }
+      ],
+      transactions: [
+        { id: 'TX-1', title: '行程扣款 · TRX → KL Sentral', amount: -10.60, date: '12-10 18:55' },
+        { id: 'TX-2', title: 'GoPay 钱包充值', amount: +50.00, date: '12-09 10:12' }
+      ]
+    };
+
+    // Load saved state safely
+    try {
+      const saved = localStorage.getItem('goride_state_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.walletBalance === 'number') state.walletBalance = parsed.walletBalance;
+        if (Array.isArray(parsed.activities)) state.activities = parsed.activities;
+        if (Array.isArray(parsed.transactions)) state.transactions = parsed.transactions;
+      }
+    } catch (e) {}
+
+    function saveState() {
+      try {
+        localStorage.setItem('goride_state_v1', JSON.stringify({
+          walletBalance: state.walletBalance,
+          activities: state.activities,
+          transactions: state.transactions
+        }));
+      } catch (e) {}
+    }
+
+    // --- Map Setup (Leaflet + Keyless ArcGIS Tiles) ---
+    let map, pickupMarker, dropoffMarker, routeLine, driverMarker;
+    let matchTimer = null;
+    let driverAnimTimer = null;
+
+    function initMap() {
+      map = L.map('map', { zoomControl: false }).setView([3.1478, 101.6953], 13);
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}.jpg', {
+        attribution: 'Tiles &copy; Esri',
+        maxZoom: 19
+      }).addTo(map);
+
+      map.on('click', (e) => {
+        if (state.rideStage !== 'idle' && state.rideStage !== 'select') return;
+        const { lat, lng } = e.latlng;
+        const customName = state.lang === 'zh'
+          ? `自定义坐标 (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+          : `Custom Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        if (state.pinMode === 'pickup') {
+          state.pickup = { id: 'custom_p', name: customName, en: customName, lat, lng };
+          syncCustomSelectOption('select-pickup', state.pickup);
+          showToast(state.lang === 'zh' ? '已更新上车地点' : 'Pickup location updated');
+        } else {
+          state.dropoff = { id: 'custom_d', name: customName, en: customName, lat, lng };
+          syncCustomSelectOption('select-dropoff', state.dropoff);
+          showToast(state.lang === 'zh' ? '已更新目的地' : 'Drop-off location updated');
+        }
+        updateMapRoute();
+        if (state.rideStage === 'select') renderVehicleList();
+      });
+
+      updateMapRoute();
+    }
+
+    function createPinIcon(color, label) {
+      return L.divIcon({
+        className: 'custom-pin',
+        html: `<div style="display:flex;flex-direction:column;align-items:center;">
+          <span style="background:${color};color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,0.25);white-space:nowrap;">${label}</span>
+          <div style="width:12px;height:12px;border-radius:999px;background:${color};border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);margin-top:2px;"></div>
+        </div>`,
+        iconSize: [70, 36],
+        iconAnchor: [35, 32]
+      });
+    }
+
+    function updateMapRoute() {
+      if (!map) return;
+      if (pickupMarker) map.removeLayer(pickupMarker);
+      if (dropoffMarker) map.removeLayer(dropoffMarker);
+      if (routeLine) map.removeLayer(routeLine);
+
+      pickupMarker = L.marker([state.pickup.lat, state.pickup.lng], {
+        icon: createPinIcon('#00B14F', state.lang === 'zh' ? '上车' : 'Pickup')
+      }).addTo(map);
+
+      dropoffMarker = L.marker([state.dropoff.lat, state.dropoff.lng], {
+        icon: createPinIcon('#e11d48', state.lang === 'zh' ? '终点' : 'Drop-off')
+      }).addTo(map);
+
+      // Slight curve midpoint for visual route clarity
+      const midLat = (state.pickup.lat + state.dropoff.lat) / 2 + 0.003;
+      const midLng = (state.pickup.lng + state.dropoff.lng) / 2 - 0.002;
+      routeLine = L.polyline([
+        [state.pickup.lat, state.pickup.lng],
+        [midLat, midLng],
+        [state.dropoff.lat, state.dropoff.lng]
+      ], { color: '#00B14F', weight: 5, opacity: 0.85, dashArray: state.rideStage === 'idle' ? '6, 8' : null }).addTo(map);
+
+      fitMapToRoute();
+    }
+
+    function fitMapToRoute() {
+      if (!map || !pickupMarker || !dropoffMarker) return;
+      const bounds = L.latLngBounds([
+        [state.pickup.lat, state.pickup.lng],
+        [state.dropoff.lat, state.dropoff.lng]
+      ]);
+      map.fitBounds(bounds, { padding: [55, 55], maxZoom: 15 });
+    }
+
+    // --- Math & Pricing ---
+    function haversineKm(a, b) {
+      const R = 6371;
+      const dLat = (b.lat - a.lat) * Math.PI / 180;
+      const dLng = (b.lng - a.lng) * Math.PI / 180;
+      const x = Math.sin(dLat / 2) ** 2 +
+                Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) *
+                Math.sin(dLng / 2) ** 2;
+      const straight = R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+      return Math.max(1.2, straight * 1.28);
+    }
+
+    function calcFare(tierId) {
+      const tier = VEHICLE_TIERS.find(t => t.id === tierId) || VEHICLE_TIERS[0];
+      const km = haversineKm(state.pickup, state.dropoff);
+      const subtotal = tier.base + km * tier.perKm;
+      let discount = 0;
+      if (state.promoCode) {
+        const p = PROMOS.find(x => x.code === state.promoCode);
+        if (p) {
+          discount = p.type === 'flat' ? p.value : Math.min(subtotal * p.value, p.cap);
+        }
+      }
+      const total = Math.max(3.00, subtotal - discount);
+      const eta = Math.max(4, Math.round(km * 2.4 + tier.etaOffset));
+      return { km, eta, subtotal, discount, total };
+    }
+
+    // --- UI Rendering ---
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    function populateLocationSelects() {
+      const selP = document.getElementById('select-pickup');
+      const selD = document.getElementById('select-dropoff');
+      selP.innerHTML = '';
+      selD.innerHTML = '';
+      LANDMARKS.forEach(lm => {
+        const label = state.lang === 'zh' ? lm.name : lm.en;
+        selP.add(new Option(label, lm.id));
+        selD.add(new Option(label, lm.id));
+      });
+      syncCustomSelectOption('select-pickup', state.pickup);
+      syncCustomSelectOption('select-dropoff', state.dropoff);
+
+      const chips = document.getElementById('quick-dest-chips');
+      chips.innerHTML = '';
+      LANDMARKS.forEach(lm => {
+        const btn = document.createElement('button');
+        btn.className = 'px-2.5 py-1 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 border border-slate-200 text-xs font-medium text-slate-700 transition';
+        btn.textContent = state.lang === 'zh' ? lm.shortZh : lm.shortEn;
+        btn.addEventListener('click', () => {
+          state.dropoff = { ...lm };
+          syncCustomSelectOption('select-dropoff', state.dropoff);
+          updateMapRoute();
+        });
+        chips.appendChild(btn);
+      });
+    }
+
+    function syncCustomSelectOption(selectId, loc) {
+      const sel = document.getElementById(selectId);
+      let opt = Array.from(sel.options).find(o => o.value === loc.id);
+      if (!opt) {
+        opt = new Option(state.lang === 'zh' ? loc.name : loc.en, loc.id);
+        sel.add(opt);
+      }
+      sel.value = loc.id;
+    }
+
+    function renderVehicleList() {
+      const km = haversineKm(state.pickup, state.dropoff);
+      const baseEta = Math.max(4, Math.round(km * 2.4 + 3));
+      document.getElementById('route-summary-dist').textContent = `${km.toFixed(1)} km`;
+      document.getElementById('route-summary-eta').textContent = `${baseEta} min`;
+      document.getElementById('lbl-route-from').textContent = state.lang === 'zh' ? state.pickup.name : state.pickup.en;
+      document.getElementById('lbl-route-to').textContent = state.lang === 'zh' ? state.dropoff.name : state.dropoff.en;
+
+      const list = document.getElementById('vehicle-list');
+      list.innerHTML = '';
+
+      VEHICLE_TIERS.forEach(tier => {
+        const f = calcFare(tier.id);
+        const active = state.selectedTierId === tier.id;
+        const card = document.createElement('button');
+        card.className = `w-full text-left p-3 rounded-xl border transition flex items-center justify-between gap-3 ${
+          active ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500' : 'border-slate-200 bg-white hover:bg-slate-50'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl ${active ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'} flex items-center justify-center shrink-0">
+              <i data-lucide="${tier.id === 'six' ? 'users' : 'car'}" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="font-bold text-sm text-slate-900 truncate">${state.lang === 'zh' ? tier.nameZh : tier.nameEn}</span>
+              </div>
+              <p class="text-[11px] text-slate-500 truncate">${state.lang === 'zh' ? tier.descZh : tier.descEn} · ${f.eta} min</p>
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="font-extrabold text-sm text-slate-900">RM ${f.total.toFixed(2)}</div>
+            <div class="text-[10px] font-semibold text-emerald-600">${state.lang === 'zh' ? '一口价' : 'Fixed'}</div>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          state.selectedTierId = tier.id;
+          renderVehicleList();
+        });
+        list.appendChild(card);
+      });
+
+      const cur = calcFare(state.selectedTierId);
+      document.getElementById('bd-subtotal').textContent = `RM ${cur.subtotal.toFixed(2)}`;
+      if (cur.discount > 0) {
+        document.getElementById('bd-discount-row').classList.remove('hidden');
+        document.getElementById('bd-promo-name').textContent = `${state.promoCode} 优惠`;
+        document.getElementById('bd-discount').textContent = `-RM ${cur.discount.toFixed(2)}`;
+      } else {
+        document.getElementById('bd-discount-row').classList.add('hidden');
+      }
+      document.getElementById('bd-total').textContent = `RM ${cur.total.toFixed(2)}`;
+      document.getElementById('book-btn-price').textContent = `RM ${cur.total.toFixed(2)}`;
+      document.getElementById('selected-pay-label').textContent = state.paymentMethod;
+      document.getElementById('selected-promo-label').textContent = state.promoCode || (state.lang === 'zh' ? '选择优惠券' : 'Add Promo');
+
+      lucide.createIcons();
+    }
+
+    function setRideStage(stage) {
+      state.rideStage = stage;
+      ['idle', 'select', 'matching', 'riding', 'completed'].forEach(s => {
+        const el = document.getElementById(`stage-${s}`);
+        if (el) el.classList.add('hidden');
+      });
+
+      if (stage === 'pickup' || stage === 'arrived' || stage === 'riding') {
+        document.getElementById('stage-riding').classList.remove('hidden');
+        updateRidingUI();
+      } else {
+        document.getElementById(`stage-${stage}`).classList.remove('hidden');
+      }
+
+      if (stage === 'select') renderVehicleList();
+      updateMapRoute();
+    }
+
+    function updateRidingUI() {
+      const badge = document.getElementById('ride-status-badge');
+      const headline = document.getElementById('ride-status-headline');
+      const eta = document.getElementById('ride-status-eta');
+      const fare = calcFare(state.selectedTierId);
+
+      document.getElementById('riding-route-text').textContent =
+        `${(state.lang === 'zh' ? state.pickup.name : state.pickup.en).split(' ')[0]} → ${(state.lang === 'zh' ? state.dropoff.name : state.dropoff.en).split(' ')[0]}`;
+      document.getElementById('riding-fare-text').textContent = `RM ${fare.total.toFixed(2)}`;
+      document.getElementById('riding-pay-text').textContent = state.paymentMethod;
+
+      if (state.rideStage === 'pickup') {
+        badge.textContent = state.lang === 'zh' ? '接驾中' : 'ON THE WAY';
+        badge.className = 'inline-block px-2 py-0.5 rounded bg-emerald-500 text-[10px] font-bold uppercase tracking-wider';
+        headline.textContent = state.lang === 'zh' ? '司机 Ahmad 正在赶往您的上车点' : 'Ahmad is heading to your pickup point';
+        eta.textContent = state.lang === 'zh' ? '预计 3 分钟到达' : 'Arriving in 3 mins';
+        animateDriver(
+          [state.pickup.lat + 0.008, state.pickup.lng - 0.008],
+          [state.pickup.lat, state.pickup.lng]
+        );
+      } else if (state.rideStage === 'arrived') {
+        badge.textContent = state.lang === 'zh' ? '已到达上车点' : 'ARRIVED';
+        badge.className = 'inline-block px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold uppercase tracking-wider';
+        headline.textContent = state.lang === 'zh' ? '司机已到达，请核对车牌 WXY 4821 上车' : 'Driver has arrived · Plate WXY 4821';
+        eta.textContent = state.lang === 'zh' ? '免费等候时间剩余 4:50' : 'Waiting at pickup point';
+        placeDriverAt(state.pickup.lat, state.pickup.lng);
+      } else if (state.rideStage === 'riding') {
+        badge.textContent = state.lang === 'zh' ? '行程中' : 'IN PROGRESS';
+        badge.className = 'inline-block px-2 py-0.5 rounded bg-sky-500 text-[10px] font-bold uppercase tracking-wider';
+        headline.textContent = state.lang === 'zh' ? '正在前往目的地' : 'Heading to destination';
+        eta.textContent = state.lang === 'zh' ? `预计 ${fare.eta} 分钟送达 · 一口价 RM ${fare.total.toFixed(2)}` : `ETA ${fare.eta} mins · Fixed RM ${fare.total.toFixed(2)}`;
+        animateDriver(
+          [state.pickup.lat, state.pickup.lng],
+          [state.dropoff.lat, state.dropoff.lng]
+        );
+      }
+    }
+
+    function placeDriverAt(lat, lng) {
+      clearInterval(driverAnimTimer);
+      if (driverMarker) map.removeLayer(driverMarker);
+      driverMarker = L.marker([lat, lng], {
+        icon: L.divIcon({
+          className: 'driver-pin',
+          html: `<div style="background:#0f172a;color:#fff;width:32px;height:32px;border-radius:999px;display:flex;align-items:center;justify-content:center;border:3px solid #00B14F;box-shadow:0 3px 10px rgba(0,0,0,0.35);font-size:15px;">🚗</div>`,
+          iconSize: [32, 32],
+          iconAnchor: [16, 16]
+        })
+      }).addTo(map);
+    }
+
+    function animateDriver(from, to) {
+      clearInterval(driverAnimTimer);
+      let step = 0;
+      const totalSteps = 40;
+      placeDriverAt(from[0], from[1]);
+      driverAnimTimer = setInterval(() => {
+        step++;
+        if (step > totalSteps) {
+          clearInterval(driverAnimTimer);
+          return;
+        }
+        const t = step / totalSteps;
+        const lat = from[0] + (to[0] - from[0]) * t;
+        const lng = from[1] + (to[1] - from[1]) * t;
+        if (driverMarker) driverMarker.setLatLng([lat, lng]);
+      }, 120);
+    }
+
+    function renderReceipt() {
+      const fare = calcFare(state.selectedTierId);
+      document.getElementById('receipt-base').textContent = `RM ${fare.total.toFixed(2)}`;
+      document.getElementById('receipt-tip').textContent = `RM ${state.tip.toFixed(2)}`;
+      document.getElementById('receipt-total').textContent = `RM ${(fare.total + state.tip).toFixed(2)}`;
+    }
+
+    function renderActivity() {
+      document.getElementById('activity-count').textContent = `${state.activities.length} ${state.lang === 'zh' ? '笔订单' : 'trips'}`;
+      const list = document.getElementById('activity-list');
+      list.innerHTML = '';
+      state.activities.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5';
+        div.innerHTML = `
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-slate-900">${a.from} → ${a.to}</span>
+            <span class="font-extrabold text-emerald-600">RM ${a.fare.toFixed(2)}</span>
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-500">
+            <span>${a.tier} · ${a.pay}</span>
+            <span>${a.date} · ★ ${a.rating}</span>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function renderWallet() {
+      const balStr = `RM ${state.walletBalance.toFixed(2)}`;
+      document.getElementById('header-wallet-bal').textContent = balStr;
+      document.getElementById('wallet-page-balance').textContent = balStr;
+
+      const list = document.getElementById('wallet-tx-list');
+      list.innerHTML = '';
+      state.transactions.forEach(tx => {
+        const pos = tx.amount >= 0;
+        const div = document.createElement('div');
+        div.className = 'p-3 rounded-xl border border-slate-200 flex items-center justify-between text-xs';
+        div.innerHTML = `
+          <div>
+            <p class="font-semibold text-slate-800">${tx.title}</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">${tx.date}</p>
+          </div>
+          <span class="font-bold ${pos ? 'text-emerald-600' : 'text-slate-800'}">${pos ? '+' : '-'}RM ${Math.abs(tx.amount).toFixed(2)}</span>
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      ['home', 'activity', 'wallet', 'account'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
+      });
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const active = btn.dataset.nav === tab;
+        btn.classList.toggle('text-emerald-600', active);
+        btn.classList.toggle('font-bold', active);
+        btn.classList.toggle('text-slate-400', !active);
+        btn.classList.toggle('font-medium', !active);
+      });
+      if (tab === 'activity') renderActivity();
+      if (tab === 'wallet') renderWallet();
+    }
+
+    function applyLanguage() {
+      const dict = I18N[state.lang];
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+      populateLocationSelects();
+      updateMapRoute();
+      if (state.rideStage === 'select') renderVehicleList();
+      if (state.rideStage === 'pickup' || state.rideStage === 'arrived' || state.rideStage === 'riding') updateRidingUI();
+      if (state.activeTab === 'activity') renderActivity();
+    }
+
+    // --- Modals ---
+    function openModal(title, htmlBuilder) {
+      document.getElementById('modal-title').textContent = title;
+      const body = document.getElementById('modal-body');
+      body.innerHTML = '';
+      htmlBuilder(body);
+      document.getElementById('modal-backdrop').classList.remove('hidden');
+      lucide.createIcons();
+    }
+    function closeModal() {
+      document.getElementById('modal-backdrop').classList.add('hidden');
+    }
+
+    function switchRole(role) {
+      state.appRole = role;
+      document.querySelectorAll('.role-btn').forEach(b => {
+        const active = b.dataset.role === role;
+        b.className = active
+          ? 'role-btn px-3 py-1 rounded-full bg-white text-emerald-700 shadow-xs transition'
+          : 'role-btn px-3 py-1 rounded-full text-slate-600 hover:text-slate-900 transition';
+      });
+
+      const isPassenger = role === 'passenger';
+      ['tab-home', 'tab-activity', 'tab-wallet', 'tab-account'].forEach(id => {
+        document.getElementById(id).classList.toggle('hidden', !isPassenger || id !== `tab-${state.activeTab}`);
+      });
+      document.getElementById('passenger-nav-bar').classList.toggle('hidden', !isPassenger);
+      document.getElementById('role-driver-panel').classList.toggle('hidden', role !== 'driver');
+      document.getElementById('role-pricing-panel').classList.toggle('hidden', role !== 'pricing');
+
+      if (role === 'driver') renderDriverPanel();
+      if (role === 'pricing') renderPricingPanel();
+      if (role === 'passenger' && state.rideStage === 'select') renderVehicleList();
+    }
+
+    function renderDriverPanel() {
+      const pill = document.getElementById('driver-status-pill');
+      const btnOn = document.getElementById('btn-driver-online');
+      pill.textContent = state.driverOnline ? '在线听单中' : '休息中';
+      pill.className = state.driverOnline
+        ? 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-slate-950'
+        : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-600 text-white';
+      btnOn.textContent = state.driverOnline ? '切换休息' : '上线接单';
+
+      document.getElementById('drv-earnings').textContent = `RM ${state.driverEarnings.toFixed(2)}`;
+      document.getElementById('drv-trips').textContent = `${state.driverTrips} 单`;
+      document.getElementById('drv-comm-rate').textContent = `${Math.round(state.commissionRate * 100)}%`;
+
+      const area = document.getElementById('driver-order-area');
+      area.innerHTML = '';
+
+      if (!state.driverOnline) {
+        area.innerHTML = `<div class="text-center py-8 text-xs text-slate-500">您当前处于休息状态，点击右上角「上线接单」即可接收一口价派单。</div>`;
+        return;
+      }
+
+      const fare = calcFare(state.selectedTierId);
+      const driverNet = fare.total * (1 - state.commissionRate);
+      const fromShort = (state.lang === 'zh' ? state.pickup.name : state.pickup.en).split(' ')[0];
+      const toShort = (state.lang === 'zh' ? state.dropoff.name : state.dropoff.en).split(' ')[0];
+
+      if (state.rideStage === 'matching') {
+        const card = document.createElement('div');
+        card.className = 'p-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50/60 space-y-3';
+        card.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">新一口价派单 · 无需竞价</span>
+            <span class="text-xs font-bold text-slate-600">${fare.km.toFixed(1)} km</span>
+          </div>
+          <div class="text-xs space-y-1">
+            <p class="font-bold text-slate-900">上车：${state.pickup.name}</p>
+            <p class="font-bold text-slate-900">目的：${state.dropoff.name}</p>
+          </div>
+          <div class="flex items-center justify-between bg-white p-2.5 rounded-xl border border-emerald-200 text-xs">
+            <span class="text-slate-600">乘客一口价 RM ${fare.total.toFixed(2)}</span>
+            <span class="font-extrabold text-emerald-700">司机实收 RM ${driverNet.toFixed(2)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="drv-ignore-btn" class="py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100">忽略</button>
+            <button id="drv-accept-btn" class="py-2.5 rounded-xl grab-green text-white text-xs font-bold hover:bg-emerald-600">立即接单</button>
+          </div>
+        `;
+        area.appendChild(card);
+        card.querySelector('#drv-accept-btn').addEventListener('click', () => {
+          clearTimeout(matchTimer);
+          setRideStage('pickup');
+          renderDriverPanel();
+          showToast('接单成功！正在前往接载点');
+        });
+        card.querySelector('#drv-ignore-btn').addEventListener('click', () => {
+          clearTimeout(matchTimer);
+          setRideStage('select');
+          renderDriverPanel();
+          showToast('已忽略该订单');
+        });
+      } else if (['pickup', 'arrived', 'riding'].includes(state.rideStage)) {
+        const stepBtnLabel = state.rideStage === 'pickup'
+          ? '确认已到达上车点'
+          : state.rideStage === 'arrived'
+            ? '乘客已上车，开始行程'
+            : `已到达目的地，确认收款 RM ${driverNet.toFixed(2)}`;
+        const card = document.createElement('div');
+        card.className = 'p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3';
+        card.innerHTML = `
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-emerald-700">进行中订单 · ${fromShort} → ${toShort}</span>
+            <span class="font-extrabold text-slate-900">实收 RM ${driverNet.toFixed(2)}</span>
+          </div>
+          <p class="text-xs text-slate-600">当前状态：${state.rideStage === 'pickup' ? '正在前往上车点' : state.rideStage === 'arrived' ? '等待乘客上车' : '行驶前往目的地中'}</p>
+          <button id="drv-step-btn" class="w-full py-3 rounded-xl grab-green hover:bg-emerald-600 text-white text-xs font-bold transition">${stepBtnLabel}</button>
+        `;
+        area.appendChild(card);
+        card.querySelector('#drv-step-btn').addEventListener('click', () => {
+          if (state.rideStage === 'pickup') {
+            setRideStage('arrived');
+          } else if (state.rideStage === 'arrived') {
+            setRideStage('riding');
+          } else if (state.rideStage === 'riding') {
+            clearInterval(driverAnimTimer);
+            if (driverMarker) map.removeLayer(driverMarker);
+            state.driverEarnings += driverNet;
+            state.driverTrips += 1;
+            state.tip = 0;
+            state.rating = 5;
+            renderReceipt();
+            setRideStage('completed');
+            showToast(`收款成功！入账 RM ${driverNet.toFixed(2)}`);
+          }
+          renderDriverPanel();
+        });
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'text-center py-6 space-y-3';
+        empty.innerHTML = `
+          <p class="text-xs text-slate-500">暂无待接订单。你可以在乘客端下单，或直接点击下方按钮模拟新乘客叫车：</p>
+          <button id="btn-sim-incoming" class="px-5 py-2.5 rounded-xl grab-green hover:bg-emerald-600 text-white text-xs font-bold transition shadow-sm">模拟乘客新订单</button>
+        `;
+        area.appendChild(empty);
+        empty.querySelector('#btn-sim-incoming').addEventListener('click', () => {
+          setRideStage('matching');
+          clearTimeout(matchTimer); // Keep it in matching so driver can manually accept
+          renderDriverPanel();
+        });
+      }
+    }
+
+    function renderPricingPanel() {
+      const editor = document.getElementById('pricing-tiers-editor');
+      editor.innerHTML = '';
+      VEHICLE_TIERS.forEach(tier => {
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs';
+        row.innerHTML = `
+          <div class="font-bold text-slate-900">${tier.nameZh}</div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block">
+              <span class="text-[11px] text-slate-500">起步价 (RM)</span>
+              <input type="number" step="0.5" min="1" value="${tier.base.toFixed(2)}" data-tier-base="${tier.id}" class="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-500">每公里 (RM/km)</span>
+              <input type="number" step="0.1" min="0.5" value="${tier.perKm.toFixed(2)}" data-tier-km="${tier.id}" class="mt-0.5 w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold" />
+            </label>
+          </div>
+        `;
+        editor.appendChild(row);
+      });
+
+      editor.querySelectorAll('input[data-tier-base]').forEach(inp => {
+        inp.addEventListener('input', (e) => {
+          const t = VEHICLE_TIERS.find(x => x.id === e.target.dataset.tierBase);
+          if (t) t.base = Math.max(1, Number(e.target.value) || 0);
+          renderPricingPreview();
+        });
+      });
+      editor.querySelectorAll('input[data-tier-km]').forEach(inp => {
+        inp.addEventListener('input', (e) => {
+          const t = VEHICLE_TIERS.find(x => x.id === e.target.dataset.tierKm);
+          if (t) t.perKm = Math.max(0.5, Number(e.target.value) || 0);
+          renderPricingPreview();
+        });
+      });
+      renderPricingPreview();
+    }
+
+    function renderPricingPreview() {
+      const f = calcFare(state.selectedTierId);
+      const t = VEHICLE_TIERS.find(x => x.id === state.selectedTierId);
+      const comm = f.total * state.commissionRate;
+      const net = f.total - comm;
+      document.getElementById('pricing-preview-km').textContent = `${f.km.toFixed(1)} km`;
+      document.getElementById('pricing-preview-tier').textContent = t.nameZh;
+      document.getElementById('pricing-preview-fare').textContent = `RM ${f.total.toFixed(2)}`;
+      document.getElementById('pricing-preview-split').textContent = `RM ${comm.toFixed(2)} / RM ${net.toFixed(2)}`;
+    }
+
+    // --- Event Listeners ---
+    window.addEventListener('DOMContentLoaded', () => {
+      initMap();
+      populateLocationSelects();
+      renderWallet();
+      renderActivity();
+      lucide.createIcons();
+
+      // Nav tabs
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.nav));
+      });
+      document.getElementById('btn-wallet-quick').addEventListener('click', () => switchTab('wallet'));
+
+      // Language toggle
+      document.getElementById('btn-lang-toggle').addEventListener('click', () => {
+        state.lang = state.lang === 'zh' ? 'en' : 'zh';
+        applyLanguage();
+      });
+
+      // Map Pin Mode
+      document.getElementById('mode-pin-pickup').addEventListener('click', () => {
+        state.pinMode = 'pickup';
+        document.getElementById('mode-pin-pickup').className = 'px-2.5 py-1 rounded-full font-semibold bg-emerald-600 text-white transition';
+        document.getElementById('mode-pin-dropoff').className = 'px-2.5 py-1 rounded-full font-semibold text-slate-600 hover:text-slate-900 transition';
+      });
+      document.getElementById('mode-pin-dropoff').addEventListener('click', () => {
+        state.pinMode = 'dropoff';
+        document.getElementById('mode-pin-dropoff').className = 'px-2.5 py-1 rounded-full font-semibold bg-rose-600 text-white transition';
+        document.getElementById('mode-pin-pickup').className = 'px-2.5 py-1 rounded-full font-semibold text-slate-600 hover:text-slate-900 transition';
+      });
+      document.getElementById('btn-recenter').addEventListener('click', fitMapToRoute);
+
+      // Location selects & swap
+      document.getElementById('select-pickup').addEventListener('change', (e) => {
+        const found = LANDMARKS.find(l => l.id === e.target.value);
+        if (found) { state.pickup = { ...found }; updateMapRoute(); }
+      });
+      document.getElementById('select-dropoff').addEventListener('change', (e) => {
+        const found = LANDMARKS.find(l => l.id === e.target.value);
+        if (found) { state.dropoff = { ...found }; updateMapRoute(); }
+      });
+      document.getElementById('btn-swap-loc').addEventListener('click', () => {
+        const tmp = state.pickup;
+        state.pickup = state.dropoff;
+        state.dropoff = tmp;
+        syncCustomSelectOption('select-pickup', state.pickup);
+        syncCustomSelectOption('select-dropoff', state.dropoff);
+        updateMapRoute();
+      });
+
+      // Quick service buttons
+      document.querySelectorAll('.quick-service-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedTierId = btn.dataset.quickTier;
+          setRideStage('select');
+        });
+      });
+
+      // Apply KL50 from banner
+      document.getElementById('btn-apply-kl50-banner').addEventListener('click', () => {
+        state.promoCode = 'KL50';
+        showToast(state.lang === 'zh' ? '已领取优惠码 KL50 (立减 RM 3.00)' : 'Promo KL50 applied (-RM 3.00)');
+        setRideStage('select');
+      });
+
+      // Check fares -> Select stage
+      document.getElementById('btn-check-fares').addEventListener('click', () => {
+        if (state.pickup.lat === state.dropoff.lat && state.pickup.lng === state.dropoff.lng) {
+          showToast(state.lang === 'zh' ? '上车点与目的地不能相同' : 'Pickup and drop-off cannot be the same');
+          return;
+        }
+        setRideStage('select');
+      });
+
+      document.getElementById('btn-back-idle').addEventListener('click', () => setRideStage('idle'));
+
+      // Payment modal
+      document.getElementById('btn-open-payment').addEventListener('click', () => {
+        openModal(state.lang === 'zh' ? '选择支付方式' : 'Select Payment Method', (body) => {
+          ['GoPay 钱包', 'Visa ••4821', '现金 Cash'].forEach(method => {
+            const btn = document.createElement('button');
+            btn.className = `w-full p-3 rounded-xl border text-left font-semibold flex justify-between items-center ${
+              state.paymentMethod === method ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-800 hover:bg-slate-50'
+            }`;
+            btn.innerHTML = `<span>${method}</span>${method.includes('GoPay') ? `<span class="text-xs">RM ${state.walletBalance.toFixed(2)}</span>` : ''}`;
+            btn.addEventListener('click', () => {
+              state.paymentMethod = method;
+              renderVehicleList();
+              closeModal();
+            });
+            body.appendChild(btn);
+          });
+        });
+      });
+
+      // Promo modal
+      document.getElementById('btn-open-promo').addEventListener('click', () => {
+        openModal(state.lang === 'zh' ? '选择或取消优惠券' : 'Apply Promo Code', (body) => {
+          PROMOS.forEach(p => {
+            const btn = document.createElement('button');
+            btn.className = `w-full p-3 rounded-xl border text-left font-semibold flex justify-between items-center ${
+              state.promoCode === p.code ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-800 hover:bg-slate-50'
+            }`;
+            btn.innerHTML = `<span>${state.lang === 'zh' ? p.labelZh : p.labelEn}</span><span class="text-xs font-bold">${state.promoCode === p.code ? '已选' : '使用'}</span>`;
+            btn.addEventListener('click', () => {
+              state.promoCode = state.promoCode === p.code ? null : p.code;
+              renderVehicleList();
+              closeModal();
+            });
+            body.appendChild(btn);
+          });
+        });
+      });
+
+      // Book Ride -> Matching -> Auto-assign driver
+      document.getElementById('btn-book-ride').addEventListener('click', () => {
+        const fare = calcFare(state.selectedTierId);
+        if (state.paymentMethod === 'GoPay 钱包' && state.walletBalance < fare.total) {
+          showToast(state.lang === 'zh' ? 'GoPay 余额不足，请先充值或切换支付方式' : 'Insufficient GoPay balance');
+          return;
+        }
+        const tier = VEHICLE_TIERS.find(t => t.id === state.selectedTierId);
+        document.getElementById('matching-tier-name').textContent = state.lang === 'zh' ? tier.nameZh : tier.nameEn;
+        document.getElementById('matching-price').textContent = `RM ${fare.total.toFixed(2)}`;
+        setRideStage('matching');
+
+        clearTimeout(matchTimer);
+        matchTimer = setTimeout(() => {
+          if (state.rideStage === 'matching') {
+            setRideStage('pickup');
+            showToast(state.lang === 'zh' ? '已为您匹配司机 Ahmad Faizal！' : 'Driver Ahmad Faizal assigned!');
+          }
+        }, 2200);
+      });
+
+      document.getElementById('btn-cancel-match').addEventListener('click', () => {
+        clearTimeout(matchTimer);
+        setRideStage('select');
+      });
+
+      document.getElementById('btn-cancel-riding').addEventListener('click', () => {
+        clearInterval(driverAnimTimer);
+        if (driverMarker) map.removeLayer(driverMarker);
+        setRideStage('idle');
+        showToast(state.lang === 'zh' ? '行程已取消' : 'Ride cancelled');
+      });
+
+      // Simulate next step in ride
+      document.getElementById('btn-sim-next').addEventListener('click', () => {
+        if (state.rideStage === 'pickup') {
+          setRideStage('arrived');
+        } else if (state.rideStage === 'arrived') {
+          setRideStage('riding');
+        } else if (state.rideStage === 'riding') {
+          clearInterval(driverAnimTimer);
+          if (driverMarker) map.removeLayer(driverMarker);
+          state.tip = 0;
+          state.rating = 5;
+          renderReceipt();
+          setRideStage('completed');
+        }
+      });
+
+      // Driver Chat Modal
+      document.getElementById('btn-open-chat').addEventListener('click', () => {
+        openModal(state.lang === 'zh' ? '与司机 Ahmad 对话' : 'Chat with Ahmad', (body) => {
+          const msgBox = document.createElement('div');
+          msgBox.className = 'space-y-2 max-h-52 overflow-y-auto p-2 bg-slate-50 rounded-xl border border-slate-200';
+          const renderMsgs = () => {
+            msgBox.innerHTML = '';
+            state.chatMessages.forEach(m => {
+              const p = document.createElement('div');
+              p.className = `px-3 py-2 rounded-xl text-xs max-w-[85%] ${
+                m.sender === 'user' ? 'bg-emerald-600 text-white ml-auto' : 'bg-white border border-slate-200 text-slate-800'
+              }`;
+              p.textContent = m.text;
+              msgBox.appendChild(p);
+            });
+            msgBox.scrollTop = msgBox.scrollHeight;
+          };
+          renderMsgs();
+
+          const quickRow = document.createElement('div');
+          quickRow.className = 'flex flex-wrap gap-1.5';
+          ['我已在门口等候', '请在大厅旁停靠', '好的，谢谢'].forEach(q => {
+            const qb = document.createElement('button');
+            qb.className = 'px-2.5 py-1 rounded-full bg-slate-100 hover:bg-emerald-50 text-xs text-slate-700';
+            qb.textContent = q;
+            qb.addEventListener('click', () => {
+              state.chatMessages.push({ sender: 'user', text: q });
+              state.chatMessages.push({ sender: 'driver', text: '收到，马上到！' });
+              renderMsgs();
+            });
+            quickRow.appendChild(qb);
+          });
+
+          const form = document.createElement('form');
+          form.className = 'flex gap-2';
+          form.innerHTML = `<input type="text" placeholder="输入消息..." class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-emerald-500" />
+            <button type="submit" class="px-4 py-2 rounded-xl grab-green text-white text-xs font-bold">发送</button>`;
+          form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const inp = form.querySelector('input');
+            const val = inp.value.trim();
+            if (!val) return;
+            state.chatMessages.push({ sender: 'user', text: val });
+            inp.value = '';
+            renderMsgs();
+          });
+
+          body.appendChild(msgBox);
+          body.appendChild(quickRow);
+          body.appendChild(form);
+        });
+      });
+
+      document.getElementById('btn-call-driver').addEventListener('click', () => {
+        showToast(state.lang === 'zh' ? '正在通过隐私虚拟号呼叫司机 Ahmad...' : 'Calling driver via masked number...');
+      });
+
+      document.getElementById('btn-sos').addEventListener('click', () => {
+        openModal('SOS 安全中心 · Safety Center', (body) => {
+          body.innerHTML = `
+            <p class="text-xs text-slate-600">您的实时位置与车牌号 (WXY 4821) 已加密保护。</p>
+            <button id="sos-share" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold">分享实时行程给紧急联系人</button>
+            <button id="sos-999" class="w-full py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold">模拟紧急求助 (999)</button>
+          `;
+          body.querySelector('#sos-share').addEventListener('click', () => {
+            closeModal();
+            showToast('已发送实时行程链接给紧急联系人');
+          });
+          body.querySelector('#sos-999').addEventListener('click', () => {
+            closeModal();
+            showToast('安全团队已接到预警并介入监控');
+          });
+        });
+      });
+
+      // Rating & Tips
+      document.querySelectorAll('.star-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.rating = Number(btn.dataset.star);
+          document.querySelectorAll('.star-btn').forEach(b => {
+            b.classList.toggle('text-amber-400', Number(b.dataset.star) <= state.rating);
+            b.classList.toggle('text-slate-300', Number(b.dataset.star) > state.rating);
+          });
+        });
+      });
+
+      document.querySelectorAll('.tip-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.tip = Number(btn.dataset.tip);
+          document.querySelectorAll('.tip-btn').forEach(b => {
+            const active = Number(b.dataset.tip) === state.tip;
+            b.className = `tip-btn py-2 rounded-xl border text-xs ${active ? 'border-emerald-500 bg-emerald-50 text-emerald-700 font-bold' : 'border-slate-200 bg-white text-slate-700 font-semibold'}`;
+          });
+          renderReceipt();
+        });
+      });
+
+      document.getElementById('btn-finish-ride').addEventListener('click', () => {
+        const fare = calcFare(state.selectedTierId);
+        const totalPaid = fare.total + state.tip;
+        const tier = VEHICLE_TIERS.find(t => t.id === state.selectedTierId);
+        const fromShort = (state.lang === 'zh' ? state.pickup.name : state.pickup.en).split(' ')[0];
+        const toShort = (state.lang === 'zh' ? state.dropoff.name : state.dropoff.en).split(' ')[0];
+
+        if (state.paymentMethod === 'GoPay 钱包') {
+          state.walletBalance = Math.max(0, state.walletBalance - totalPaid);
+          state.transactions.unshift({
+            id: `TX-${Date.now()}`,
+            title: `行程扣款 · ${fromShort} → ${toShort}`,
+            amount: -totalPaid,
+            date: '刚刚'
+          });
+        }
+
+        state.activities.unshift({
+          id: `GR-${Math.floor(1000 + Math.random() * 9000)}`,
+          date: '刚刚',
+          from: fromShort,
+          to: toShort,
+          tier: state.lang === 'zh' ? tier.nameZh : tier.nameEn,
+          fare: totalPaid,
+          pay: state.paymentMethod,
+          rating: state.rating
+        });
+
+        saveState();
+        renderWallet();
+        renderActivity();
+        setRideStage('idle');
+        showToast(state.lang === 'zh' ? '感谢评价！账单已存入行程记录' : 'Thank you! Receipt saved to Activity');
+      });
+
+      // Wallet Top-Up
+      document.querySelectorAll('.topup-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const amt = Number(btn.dataset.topup);
+          state.walletBalance += amt;
+          state.transactions.unshift({
+            id: `TX-${Date.now()}`,
+            title: state.lang === 'zh' ? 'GoPay 钱包充值' : 'GoPay Top-up',
+            amount: +amt,
+            date: '刚刚'
+          });
+          saveState();
+          renderWallet();
+          showToast(state.lang === 'zh' ? `成功充值 RM ${amt.toFixed(2)}` : `Topped up RM ${amt.toFixed(2)}`);
+        });
+      });
+
+      // --- Role Switcher (Passenger / Driver / Pricing Lab) ---
+      document.querySelectorAll('.role-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchRole(btn.dataset.role));
+      });
+
+      document.getElementById('btn-driver-online').addEventListener('click', () => {
+        state.driverOnline = !state.driverOnline;
+        renderDriverPanel();
+      });
+
+      document.getElementById('input-comm-rate').addEventListener('input', (e) => {
+        state.commissionRate = Number(e.target.value) / 100;
+        document.getElementById('lbl-comm-val').textContent = `${e.target.value}%`;
+        renderPricingPreview();
+        if (state.appRole === 'driver') renderDriverPanel();
+      });
+
+      document.getElementById('btn-reset-pricing').addEventListener('click', () => {
+        state.commissionRate = 0.10;
+        document.getElementById('input-comm-rate').value = 10;
+        document.getElementById('lbl-comm-val').textContent = '10%';
+        DEFAULT_TIERS.forEach((dt, idx) => {
+          VEHICLE_TIERS[idx].base = dt.base;
+          VEHICLE_TIERS[idx].perKm = dt.perKm;
+        });
+        renderPricingPanel();
+        if (state.rideStage === 'select') renderVehicleList();
+        showToast('已恢复默认一口价参数');
+      });
+
+      document.getElementById('btn-close-modal').addEventListener('click', closeModal);
+      document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'modal-backdrop') closeModal();
+      });
+    });
+  </script>
+</body>
+</html>
